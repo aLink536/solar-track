@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Solar Track</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 antialiased">
+  <main class="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
+
+    <header class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-semibold tracking-tight">☀️ Solar Track</h1>
+        <p class="text-sm text-slate-400">EcoFlow PowerStream 800W · 2 × 500W panels</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <status-bar></status-bar>
+        <settings-dialog></settings-dialog>
+      </div>
+    </header>
+
+    <section class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <stat-card label="Solar input now" field="solarW" unit="W" hint="of 1000 W panel capacity"></stat-card>
+      <stat-card label="Inverter output" field="outW" unit="W" max="800" color="#34d399" hint="{pct}% of 800 W limit"></stat-card>
+      <stat-card label="Generated today" field="todayKWh" unit="kWh" decimals="2" color="#fcd34d" hint="of ~{expectedTodayKWh:1} kWh expected for the weather"></stat-card>
+      <stat-card label="Peak today" field="peakW" unit="W" hint="Inverter temp {invTemp:1} °C"></stat-card>
+    </section>
+
+    <section class="grid gap-4 md:grid-cols-2">
+      <panel-card name="Panel 1" prefix="pv1" color="#38bdf8" max="500"></panel-card>
+      <panel-card name="Panel 2" prefix="pv2" color="#a78bfa" max="500"></panel-card>
+    </section>
+
+    <power-chart label="Today" height="18rem">
+      <chart-series field="pv1W" label="Panel 1" color="#38bdf8" stacked></chart-series>
+      <chart-series field="pv2W" label="Panel 2" color="#a78bfa" stacked></chart-series>
+      <chart-series field="outW" label="Inverter output" color="#34d399" dashed></chart-series>
+      <chart-series from="expected" label="Expected for the weather" color="#e2e8f0" dashed></chart-series>
+    </power-chart>
+
+    <solar-forecast height="13rem"></solar-forecast>
+
+    <energy-history range="30d" height="16rem"></energy-history>
+
+    <home-vs-solar range="30d" height="16rem"></home-vs-solar>
+
+  </main>
+
+  <!-- Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+
+  <!-- Core (order matters: components depend on core.js) -->
+  <script src="js/core.js"></script>
+  <script src="js/archive.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ecoflow.js"></script>
+  <script src="js/ecoflow-history.js"></script>
+  <script src="js/octopus.js"></script>
+  <script src="js/compare.js"></script>
+  <script src="js/weather.js"></script>
+  <script src="js/demo.js"></script>
+
+  <!-- Components -->
+  <script src="js/components/ui-card.js"></script>
+  <script src="js/components/progress-bar.js"></script>
+  <script src="js/components/mini-stat.js"></script>
+  <script src="js/components/stat-card.js"></script>
+  <script src="js/components/panel-card.js"></script>
+  <script src="js/components/power-chart.js"></script>
+  <script src="js/components/status-bar.js"></script>
+  <script src="js/components/settings-dialog.js"></script>
+  <script src="js/components/energy-history.js"></script>
+  <script src="js/components/home-vs-solar.js"></script>
+  <script src="js/components/solar-forecast.js"></script> <!-- after energy-history: uses Solar.rangeBuckets -->
+
+  <!-- Start polling -->
+  <script src="js/app.js"></script>
+</body>
+</html>
