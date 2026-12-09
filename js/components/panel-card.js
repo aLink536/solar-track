@@ -2,6 +2,7 @@
 //   <panel-card name="Panel 1" prefix="pv1" color="#38bdf8" max="500"></panel-card>
 //
 // Reads fields {prefix}W, {prefix}V, {prefix}A, {prefix}Temp and {prefix}KWh.
+// Temp is hidden when the inverter doesn't report it (the STREAM has no per-panel sensor).
 customElements.define(
   'panel-card',
   class extends Solar.SolarElement {
@@ -18,10 +19,10 @@ customElements.define(
         </div>
         <p class="mt-3 text-4xl font-semibold"><span data-ref="watts">–</span>${ui.unit('W')}</p>
         <progress-bar class="mt-3" data-ref="bar" max="${max}" color="${color}"></progress-bar>
-        <div class="mt-4 grid grid-cols-4 gap-2">
+        <div data-ref="stats" class="mt-4 grid grid-cols-4 gap-2">
           <mini-stat label="Volts" field="${p}V" unit="V" decimals="1"></mini-stat>
           <mini-stat label="Amps" field="${p}A" unit="A" decimals="2"></mini-stat>
-          <mini-stat label="Temp" field="${p}Temp" unit="°C"></mini-stat>
+          <mini-stat data-ref="temp" label="Temp" field="${p}Temp" unit="°C"></mini-stat>
           <mini-stat label="Today" field="${p}KWh" unit="kWh" decimals="2"></mini-stat>
         </div>`;
     }
@@ -30,6 +31,10 @@ customElements.define(
       const watts = view[`${this.attr('prefix')}W`];
       this.ref('watts').textContent = Solar.fmt(watts);
       this.ref('bar').setAttribute('value', watts || 0);
+      const hasTemp = Number.isFinite(view[`${this.attr('prefix')}Temp`]);
+      this.ref('temp').classList.toggle('hidden', !hasTemp);
+      this.ref('stats').classList.toggle('grid-cols-4', hasTemp);
+      this.ref('stats').classList.toggle('grid-cols-3', !hasTemp);
     }
   },
 );

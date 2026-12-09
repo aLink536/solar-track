@@ -20,7 +20,7 @@
     ['135', 'North-west'],
     ['180', 'North'],
   ];
-  const TEXT_FIELDS = ['accessKey', 'secretKey', 'sn', 'appId', 'appSecret', 'octopusKey', 'octopusAccount', 'lat', 'lon'];
+  const TEXT_FIELDS = ['efUserId', 'bleSn', 'accessKey', 'secretKey', 'sn', 'appId', 'appSecret', 'octopusKey', 'octopusAccount', 'lat', 'lon'];
   const NUMBER_FIELDS = { pollSeconds: [10, 30], unitRateP: [0, 25], tilt: [0, 30], azimuth: [-180, 0], panelWp: [1, 1000], inverterW: [1, 800] }; // [min, default]
 
   const select = (label, name, options) => `
@@ -56,6 +56,7 @@
 
   // Each test receives the values currently typed in the form, saved or not.
   const TESTS = {
+    ecoflowWebBLE: (cfg) => Solar.ecoflowWebBLE.test(cfg),
     ecoflowHistory: (cfg) => Solar.ecoflowHistory.test(cfg),
     octopus: (cfg) => Solar.octopus.test(cfg),
     weather: (cfg) => Solar.weather.test(cfg),
@@ -76,13 +77,21 @@
                 <p class="${ui.hint}">Keys are saved only in this browser.</p>
               </div>
 
+              ${select('Solar data source', 'solarSource', [['auto', 'Auto (Bluetooth, API or demo)'], ['webble', 'Bluetooth: direct to inverter'], ['cloud', 'EcoFlow Cloud API'], ['demo', 'Demo']])}
+              ${section(
+                'Bluetooth: direct to inverter',
+                `<p class="${ui.hint}">Reads the STREAM microinverter or PowerStream over Bluetooth from this browser: no cloud needed. Needs Chrome or Edge, with this page served from localhost or HTTPS, and the inverter bound to your EcoFlow account. Close the EcoFlow app first: the inverter accepts one Bluetooth login at a time.</p>
+                ${field('EcoFlow user ID', 'efUserId', { attrs: 'inputmode="numeric"', help: 'The numeric ID of the account the inverter is bound to. See README → Finding your user ID.' })}
+                ${field('Inverter serial number', 'bleSn', { help: 'Starts with BK01, BK02 (STREAM) or HW51 (PowerStream). Blank = the serial in EcoFlow: live solar.' })}
+                ${testBlock('ecoflowWebBLE', 'Connect & read')}`,
+              )}
               ${section(
                 'EcoFlow: live solar',
                 `
                 <p class="${ui.hint}">Create keys at developer.ecoflow.com.</p>
                 ${field('Access key', 'accessKey')}
                 ${field('Secret key', 'secretKey', { type: 'password' })}
-                ${field('PowerStream serial number', 'sn', { help: 'EcoFlow app → device → settings (starts with HW51)' })}
+                ${field('Inverter serial number', 'sn', { help: 'EcoFlow app → device → settings' })}
                 ${select('Region', 'host', REGIONS)}
                 ${field('Check every (seconds)', 'pollSeconds', { type: 'number', attrs: 'min="10" step="5"' })}`,
                 { open: true },

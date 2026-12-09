@@ -25,6 +25,7 @@ window.Solar = window.Solar || {};
     dot: (color) => `<span class="inline-block h-2.5 w-2.5 rounded-full" style="background:${S.esc(color)}"></span>`,
     pill: (tone) =>
       ({
+        emerald: 'rounded-full bg-emerald-500/15 px-3 py-1 text-emerald-300 ring-1 ring-emerald-500/30',
         amber: 'rounded-full bg-amber-500/15 px-3 py-1 text-amber-300 ring-1 ring-amber-500/30',
         rose: 'rounded-full bg-rose-500/15 px-3 py-1 text-rose-300 ring-1 ring-rose-500/30',
       })[tone],

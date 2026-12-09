@@ -42,6 +42,8 @@
 
     S.publish({
       demo: !live.solar,
+      solarSource: S.settings.source(cfg),
+      bluetooth: S.ecoflowWebBLE.status(),
       error,
       updated: latest?.ts ?? null,
       view,
@@ -66,11 +68,13 @@
   async function tick() {
     const cfg = S.settings.load();
     try {
-      S.history.add(live.solar ? await S.ecoflow.read(cfg) : S.demo.sample());
+      const source = S.settings.source(cfg);
+      const read = { webble: () => S.ecoflowWebBLE.read(cfg), cloud: () => S.ecoflow.read(cfg) }[source];
+      S.history.add(read ? await read() : S.demo.sample());
       error = null;
     } catch (err) {
       error = err.message === 'Failed to fetch' ? 'Cannot reach EcoFlow API' : err.message;
-      console.error('[solar-track]', err);
+      if (!err.quiet) console.error('[solar-track]', err);
     }
     publish();
   }
@@ -92,7 +96,7 @@
     }
   }
 
-  const syncEcoFlow = () => live.solar && runSync('ecoflow', 'EcoFlow', (cfg, p) => S.ecoflowHistory.sync(cfg, p));
+  const syncEcoFlow = () => S.settings.source(S.settings.load()) === 'cloud' && runSync('ecoflow', 'EcoFlow', (cfg, p) => S.ecoflowHistory.sync(cfg, p));
   const syncOctopus = () => live.octopus && runSync('octopus', 'Octopus', (cfg, p) => S.octopus.sync(cfg, p));
   const syncWeather = () => live.weather && runSync('weather', 'Open-Meteo', (cfg, p) => S.weather.sync(cfg, p));
 
@@ -110,7 +114,10 @@
     live.octopus = S.octopus.isConfigured(cfg);
     live.weather = S.weather.isConfigured(cfg);
     error = null;
-    status.ecoflow = live.solar ? {} : { state: 'demo', message: 'Demo history: EcoFlow sync is off until keys are added' };
+    const source = S.settings.source(cfg);
+    status.ecoflow = source === 'webble' ? { state: 'local', message: 'Bluetooth mode: recording locally; cloud history sync disabled' } : live.solar ? {} : { state: 'demo', message: 'Demo history: EcoFlow sync is off until keys are added' };
+    if (source === 'webble') S.ecoflowWebBLE.resume(cfg);
+    else S.ecoflowWebBLE.disconnect();
     status.octopus = live.octopus ? {} : { state: 'demo', message: 'Demo grid data: add your Octopus key in Settings' };
     status.weather = live.weather ? {} : { state: 'demo', message: 'Demo weather: add your location in Settings' };
 
@@ -128,6 +135,22 @@
   }
 
   document.addEventListener('solar:settings', start);
+  // Direct Bluetooth: show link changes at once, and record the first reading without waiting for the poll.
+  let bleComplete = false;
+  S.ecoflowWebBLE.onStatus((ble) => {
+    const complete = S.streamTelemetry.complete(ble.values);
+    if (complete && !bleComplete && S.settings.source(S.settings.load()) === 'webble') tick();
+    else publish();
+    bleComplete = complete;
+  });
+  document.addEventListener('solar:ble-connect', async () => {
+    try {
+      await S.ecoflowWebBLE.connect(S.settings.load());
+    } catch (err) {
+      if (err.name !== 'NotFoundError') console.error('[solar-track] Bluetooth', err);
+    }
+    publish();
+  });
   document.addEventListener('solar:sync-history', syncEcoFlow);
   document.addEventListener('solar:sync-octopus', syncOctopus);
   document.addEventListener('solar:sync-weather', syncWeather);

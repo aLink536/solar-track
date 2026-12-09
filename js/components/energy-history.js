@@ -208,7 +208,7 @@
         status.textContent = note?.message || '';
         status.className = ui.tone(note?.state);
         const sync = this.ref('sync');
-        sync.disabled = state.demo || state.sync?.state === 'syncing';
+        sync.disabled = state.demo || state.solarSource === 'webble' || state.sync?.state === 'syncing';
         sync.classList.toggle('opacity-40', sync.disabled);
       }
 

@@ -11,7 +11,7 @@ const store = {};
 const calls = [];
 let routes = [];
 const ctx = {
-  console, Date, Math, JSON, Object, Array, Number, String, Set, Map, Promise, Error, Infinity, isFinite, encodeURIComponent, URLSearchParams,
+  console, URL, Uint8Array, DataView, crypto: globalThis.crypto, atob, setTimeout, clearTimeout, setInterval, clearInterval, Date, Math, JSON, Object, Array, Number, String, Set, Map, Promise, Error, Infinity, isFinite, encodeURIComponent, URLSearchParams,
   btoa: (s) => Buffer.from(s).toString('base64'),
   CustomEvent: class { constructor(t) { this.type = t; } },
   HTMLElement: class {},
@@ -26,7 +26,7 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
-for (const f of ['core', 'archive', 'store', 'octopus', 'compare', 'weather', 'demo']) {
+for (const f of ['core', 'archive', 'store', 'ecoflow-keydata', 'ecoflow-webble', 'ecoflow-stream-telemetry', 'octopus', 'compare', 'weather', 'demo']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'js', `${f}.js`), 'utf8'), ctx, { filename: `${f}.js` });
 }
 const S = ctx.Solar;
@@ -179,6 +179,141 @@ ok(fc.length === 3 && fc[1].slots && fc[1].best?.start <= 24 && fc[1].best?.end 
 ok(fc[1].surplusWh != null && fc[1].surplusWh > 0, 'forecast: surplus over usual home use');
 const wt = await S.weather.test(wcfg);
 ok(wt.ok, `weather test(): ${wt.message}`);
+
+ok(S.settings.source({ solarSource: 'webble', accessKey: 'a', secretKey: 's', sn: 'n' }) === 'webble', 'explicit Bluetooth overrides cloud keys');
+ok(S.settings.source({ accessKey: 'a', secretKey: 's', sn: 'n' }) === 'cloud' && S.settings.source({}) === 'demo', 'legacy auto selection preserved');
+ok(S.settings.source({ solarSource: 'auto', efUserId: '123', sn: 'BK01X', accessKey: 'a', secretKey: 's' }) === 'webble'
+  && S.settings.source({ solarSource: 'auto', efUserId: '123' }) === 'demo', 'auto picks Bluetooth once user ID and serial are set');
+
+// Plaintext telemetry decoder: synthetic authorized payloads, independent of BLE auth.
+function protoVarint(value) {
+  const bytes = [];
+  while (value >= 128) { bytes.push((value % 128) + 128); value = Math.floor(value / 128); }
+  bytes.push(value);
+  return bytes;
+}
+function protoFloat(tag, value) {
+  const float = Buffer.alloc(4); float.writeFloatLE(value);
+  return [...protoVarint(tag * 8 + 5), ...float];
+}
+const plaintext = Uint8Array.from([
+  ...protoFloat(361, 123.5), ...protoFloat(70, 0),
+  ...protoFloat(380, 34.5), ...protoFloat(442, 35),
+  ...protoFloat(381, 3.5), ...protoFloat(71, 0),
+  ...protoFloat(616, 120.5), ...protoFloat(613, 230.5),
+  ...protoVarint(619 * 8), 3,
+  ...protoVarint(100 * 8 + 2), 3, 1, 2, 3, // unknown future field
+]);
+const decoded = S.streamTelemetry.decode(plaintext);
+const streamSample = S.streamTelemetry.sample(decoded, 123456);
+ok(streamSample.pv1W === 123.5 && streamSample.pv2W === 0 && streamSample.pv2A === 0, 'STREAM decoder: panel readings, including real zeros');
+ok(streamSample.outW === 120.5 && streamSample.ts === 123456 && decoded.gridV === 230.5 && decoded.gridStatus === 3, 'STREAM decoder: AC output and grid telemetry');
+ok(streamSample.invTemp === null, 'STREAM decoder: unsupported temperature remains unknown');
+let incomplete = false, truncated = false;
+try { S.streamTelemetry.sample(S.streamTelemetry.decode(Uint8Array.from(protoFloat(361, 25)))); } catch { incomplete = true; }
+try { S.streamTelemetry.decode(plaintext.subarray(0, 3)); } catch { truncated = true; }
+ok(incomplete && truncated, 'STREAM decoder distinguishes missing and malformed data');
+const tempSample = S.streamTelemetry.decode(Uint8Array.from([...protoFloat(361, 12), ...protoVarint(371 * 8), 12]));
+const negTemp = S.streamTelemetry.decode(Uint8Array.from([...protoVarint(371 * 8), 0xfb, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])); // -5
+const oddTemp = S.streamTelemetry.decode(Uint8Array.from([...protoVarint(371 * 8 + 5), 1, 2, 3, 4, ...protoFloat(361, 3)]));
+const allFields = S.streamTelemetry.fields(Uint8Array.from([...protoFloat(361, 12.5), ...protoVarint(9999 * 8), 42, ...protoVarint(100 * 8 + 2), 2, 7, 7]));
+ok(allFields[361].name === 'pv1W' && allFields[361].float === 12.5 && allFields[9999].name === null && allFields[9999].int === 42 && allFields[100].length === 2,
+  'STREAM field listing: known and unknown fields with values');
+ok(tempSample.invTemp === 12 && negTemp.invTemp === -5 && !('invTemp' in oddTemp) && oddTemp.pv1W === 3, 'STREAM decoder: inverter temperature (field 371), negative values, unexpected encoding skipped');
+
+// ---------- Direct Web Bluetooth: handshake replayed from ha-ef-ble ----------
+// tests/fixtures/ecoflow-ble-vectors.json is produced by gen_ecoflow_ble_vectors.py,
+// which plays the inverter side with ha-ef-ble's own packet and crypto code.
+const V = JSON.parse(fs.readFileSync(path.join(root, 'tests', 'fixtures', 'ecoflow-ble-vectors.json'), 'utf8'));
+const BLE = S.ecoflowWebBLE;
+const I = BLE._internal;
+const appPriv = BigInt('0x' + V.appPriv);
+const settle = () => new Promise((r) => setTimeout(r, 50));
+ok(I.hex(I.md5(new Uint8Array(0))) === 'd41d8cd98f00b204e9800998ecf8427e'
+  && I.hex(I.md5(new TextEncoder().encode('The quick brown fox jumps over the lazy dog'))) === '9e107d9d372bb6826bd81d3542a419d6'
+  && I.hex(I.md5(new Uint8Array(56).fill(97))) === '3b0c8ac703f828b04c6c197006d17218', 'MD5 matches reference digests');
+ok(I.hex(I.publicKey(appPriv)) === V.appPub, 'secp160r1 public key matches ha-ef-ble');
+
+function fakeInverter({ name = 'EF-BK01TEST', replies = V.replies } = {}) {
+  const sent = [];
+  const notify = {
+    addEventListener: (t, f) => { notify.f = f; },
+    removeEventListener() {},
+    async startNotifications() {},
+    push: (bytes) => notify.f({ target: { value: new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) } }),
+  };
+  const write = {
+    properties: { write: true },
+    async writeValueWithResponse(bytes) {
+      sent.push(I.hex(bytes));
+      const reply = replies[sent.length - 1];
+      if (reply) setTimeout(() => notify.push(I.fromHex(reply)), 0);
+    },
+  };
+  const gatt = {
+    connected: false,
+    async connect() { gatt.connected = true; return gatt; },
+    disconnect() { gatt.connected = false; device.onGone?.(); },
+    async getPrimaryService(uuid) {
+      if (!uuid.startsWith('00000001-')) throw Object.assign(new Error('missing'), { name: 'NotFoundError' });
+      return { getCharacteristic: async (c) => (c.startsWith('00000002-') ? write : notify) };
+    },
+  };
+  const device = {
+    name, gatt,
+    addEventListener: (t, f) => { device.onGone = f; },
+    removeEventListener: () => { device.onGone = null; },
+  };
+  const bluetooth = { requestDevice: async (options) => { bluetooth.options = options; return device; } };
+  return { device, sent, notify, bluetooth };
+}
+
+const cfgW = { solarSource: 'webble', efUserId: V.userId, bleSn: V.sn, pollSeconds: 30 };
+ok(S.settings.source(cfgW) === 'webble', 'settings: direct Bluetooth source');
+let idleError = '', idleQuiet = false;
+try { BLE.read(cfgW); } catch (err) { idleError = err.message; idleQuiet = err.quiet; }
+ok(idleError.includes('Connect inverter') && idleQuiet, 'Web Bluetooth: read() before connecting asks for the Connect button, without logging an error');
+let credError = '';
+try { await BLE.connect({ ...cfgW, efUserId: 'me@example.com' }, fakeInverter().bluetooth); } catch (err) { credError = err.message; }
+ok(credError.includes('user ID'), 'Web Bluetooth: non-numeric user ID rejected before any Bluetooth prompt');
+
+const inv = fakeInverter();
+await BLE.connect(cfgW, inv.bluetooth, { privateKey: appPriv });
+ok(inv.bluetooth.options.filters.some((f) => f.namePrefix === 'EF-BK') && inv.bluetooth.options.filters.some((f) => f.namePrefix === 'EF-HW'), 'Web Bluetooth: chooser limited to STREAM and PowerStream');
+ok(inv.sent.length === 4 && inv.sent.every((frame, i) => frame === V.sent[i]), 'Web Bluetooth: key exchange, session key and login frames byte-identical to ha-ef-ble');
+ok(BLE.status().status === 'live', 'Web Bluetooth: authenticated');
+
+const streamFrame = I.fromHex(V.streamData);
+inv.notify.push(Uint8Array.of(0x00, 0x5a, 0x13)); // stray bytes before a frame
+inv.notify.push(streamFrame.subarray(0, 7));
+inv.notify.push(streamFrame.subarray(7));
+await settle();
+const live1 = BLE.read(cfgW);
+ok(near(live1.pv1W, 212.5) && live1.pv2W === 0 && near(live1.pv1V, 36.5) && near(live1.pv1A, 5.75) && near(live1.outW, 198), 'Web Bluetooth: STREAM telemetry decrypted and decoded across split notifications');
+ok(BLE.status().values.gridStatus === 3 && near(BLE.status().values.gridV, 241.5), 'Web Bluetooth: grid status and voltage kept');
+inv.notify.push(I.fromHex(V.streamUpdate));
+await settle();
+const live2 = BLE.read(cfgW);
+ok(near(live2.pv1W, 180) && near(live2.outW, 170.5) && near(live2.pv1V, 36.5), 'Web Bluetooth: partial updates merged into the running state');
+inv.device.gatt.disconnect();
+ok(BLE.status().status === 'reconnecting', 'Web Bluetooth: dropped link schedules a reconnect');
+BLE.disconnect();
+ok(BLE.status().status === 'idle', 'Web Bluetooth: disconnect stops reconnecting');
+
+const rejected = fakeInverter({ replies: [...V.replies.slice(0, 3), V.authRejected] });
+let authError = '';
+try { await BLE.connect(cfgW, rejected.bluetooth, { privateKey: appPriv }); } catch (err) { authError = err.message; }
+ok(authError.includes('Wrong EcoFlow user ID') && BLE.status().status === 'error' && !rejected.device.gatt.connected, 'Web Bluetooth: rejected login reported, link closed, no retry loop');
+BLE.disconnect();
+
+const ps = fakeInverter({ name: 'EF-HW51TEST' });
+await BLE.connect({ ...cfgW, bleSn: 'HW51ZOH4ZE6H0001' }, ps.bluetooth, { privateKey: appPriv });
+ps.notify.push(I.fromHex(V.powerstreamData));
+await settle();
+const psSample = BLE.read(cfgW);
+ok(near(psSample.pv1W, 212.5) && near(psSample.pv2W, 101) && near(psSample.outW, 295) && near(psSample.pv1A, 5.8), 'Web Bluetooth: PowerStream heartbeat decoded from tenths');
+ok(near(psSample.pv1Temp, -3.5) && near(psSample.invTemp, 45.5), 'Web Bluetooth: PowerStream temperatures, including negative values');
+BLE.disconnect();
 
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exitCode = failed ? 1 : 0;

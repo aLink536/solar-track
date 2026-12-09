@@ -6,6 +6,8 @@
   S.settings = {
     KEY: 'solar-track:settings',
     defaults: {
+      solarSource: 'auto', // preserve existing API/demo behaviour
+      efUserId: '', bleSn: '', // direct Web Bluetooth (bleSn blank = use sn)
       accessKey: '',
       secretKey: '',
       sn: '',
@@ -35,7 +37,13 @@
       document.dispatchEvent(new CustomEvent('solar:settings'));
     },
     isLive(cfg) {
-      return Boolean(cfg.accessKey && cfg.secretKey && cfg.sn);
+      return this.source(cfg) !== 'demo';
+    },
+    source(cfg) {
+      if (['webble', 'cloud', 'demo'].includes(cfg.solarSource)) return cfg.solarSource;
+      // Auto: Bluetooth if its login details are filled in, then cloud keys, then demo.
+      if (String(cfg.efUserId || '').trim() && String(cfg.bleSn || cfg.sn || '').trim()) return 'webble';
+      return cfg.accessKey && cfg.secretKey && cfg.sn ? 'cloud' : 'demo';
     },
   };
 
